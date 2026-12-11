@@ -1,0 +1,55 @@
+---
+title: "Do Mobile-App Taxi Bookings Provide Better Value to Customers?"
+author: "Manh Tuong (Eddie) Nguyen"
+date: "November 16, 2026"
+format:
+  pdf:
+    geometry: margin=0.75in
+    fontsize: 10pt
+---
+
+## Research question
+
+Do customers who book taxis through mobile apps pay different fares than customers who use traditional dispatch for otherwise comparable trips? This question is relevant to taxi companies deciding whether to invest in mobile-app partnerships and to customers deciding how to request a ride. A direct comparison of average fares could be misleading because the two groups may take trips of different lengths, at different times, and from different locations. Regression modeling will allow these factors to be considered together.
+
+## Data
+
+I will use the [San Francisco Taxi Trips dataset](https://data.sf.gov/Transportation/Taxi-Trips/m8hk-2ipk/about_data), provided by the San Francisco Municipal Transportation Agency. Each observation represents one completed taxi trip. Relevant variables include total fare, trip distance, trip start and end times, pickup and drop-off coordinates, tolls, airport pickup status, and `hail_type`, which identifies how the trip was requested.
+
+For the primary analysis, I will compare traditionally dispatched trips with mobile-app trips. Street-hail and curbside trips will be excluded because they are not booked through either channel. I will remove records identified as duplicates or false trips by the dataset's quality flags and exclude trips with missing or invalid values.
+
+## Model
+
+The response variable will be the logarithm of the total customer fare. The main predictor will be an indicator for whether the trip was booked through a mobile app. Other predictors will include the logarithm of trip distance, trip duration, toll amount, SFO pickup status, pickup hour, day of week, and pickup and drop-off coordinates.
+
+The initial model will be a multiple linear regression:
+
+$$
+\log(\text{Fare}_i) = \beta_0 + \beta_1\text{MobileApp}_i + \beta_2\log(\text{Distance}_i) + \beta_3\text{Duration}_i + \beta_4\text{Tolls}_i + \beta_5\text{SFO}_i + \boldsymbol{\gamma}^{\mathsf T}\mathbf{X}_i + \epsilon_i,
+$$
+
+where $\mathbf{X}_i$ contains the time and location variables. The coefficient $\beta_1$ will estimate the adjusted difference in fares between mobile-app and traditional-dispatch trips.
+
+## Proposed extension
+
+The project will go beyond simple linear regression by using logarithmic transformations for fare and trip distance. The final model will also include an interaction between booking method and trip distance:
+
+$$
+\text{MobileApp}_i \times \log(\text{Distance}_i).
+$$
+
+This interaction will test whether the fare difference between mobile-app and traditional-dispatch trips changes for short and long trips. I will compare this model with an alternative model that contains only the main effects.
+
+## Analysis plan
+
+First, I will use exploratory plots to compare booking-channel shares over time, booking patterns by hour and day, trip-distance distributions, and fare versus distance. I will also compare fares within distance groups so that differences in trip mix are not mistaken for pricing differences.
+
+The main hypothesis is
+
+$$
+H_0:\beta_1=0
+\qquad\text{versus}\qquad
+H_A:\beta_1\ne 0.
+$$
+
+I will test this hypothesis using the $t$-test for the booking-method coefficient and report a confidence interval for the estimated fare difference. I will compare the alternative and final models using residual plots, constant-variance checks, adjusted $R^2$, and the interpretability of the coefficients. The final discussion will treat the results as associations rather than causal effects because customers do not randomly choose their booking method. The analysis will evaluate customer fare value only; the dataset does not contain customer waiting time, so it cannot measure total booking or pickup delay.
