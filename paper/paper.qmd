@@ -1,12 +1,18 @@
 ---
-title: "Title"
-subtitle: "Subtitle"
+title: "San Francisco Airport Taxi Trip Analysis "
+subtitle: "Do Mobile-App Taxi Bookings Provide Better Value to Customers than Phone Dispatch Booking?"
 author: "Eddie Nguyen"
-thanks: "Project repository available at: [https://github.com/peteragao/MATH261A-project-template](https://github.com/peteragao/MATH261A-project-template)."
+thanks: "Project repository available at: [https://github.com/EddieNguyen2012/sfo-mobile-vs-traditional-taxi.git](https://github.com/EddieNguyen2012/sfo-mobile-vs-traditional-taxi.git)."
 date: today
 date-format: long
-abstract: "Abstract here."
-format: pdf
+abstract: "This study examines whether app-booked and traditionally dispatched taxi trips from SFO have different fares after accounting for trip distance, duration, and time of day. Multiple linear regression was fitted to 345 trips, with an interaction used to test whether the fare difference changed with distance. App-booked fares were estimated to be 11.45% higher at 10 miles and 7.84% higher at 20 miles, with limited evidence that the fare gap narrowed as distance increased. These results suggest that app booking did not provide lower fares within the distances examined, although the findings represent associations rather than causal effects."
+format: 
+  pdf:
+    fig-format: png
+    fig-dpi: 200
+    fig-pos: "H"
+    fig-width: 7
+    fig-height: 4
 bibliography: references.bib
 ---
 
@@ -16,15 +22,373 @@ bibliography: references.bib
 #| message: false
 
 library(tidyverse)
-library(palmerpenguins)
+library(knitr)
+library(kableExtra)
+library(ggplot2)
+
+filtered_df <- read.csv('../data/filtered_data.csv') |>
+  filter(order_type %in% c("Dispatch", "App-booked")) |>
+  mutate(order_type = factor(order_type, levels = c("Dispatch", "App-booked")))
+
+n_before_speed <- nrow(filtered_df)
 ```
 
 # Introduction
 
-# Data
+After landing at San Francisco International Airport (SFO), travelers can continue their trips through public transit, rental cars, ride-share services, or taxis. Taxis remain a readily available door-to-door option, with pickup zones outside the arrivals level of every terminal [@sfoTaxis]. Because much of the travel to and from San Francisco occurs by motor vehicle, traffic and changing travel times can affect airport trips [@sfctaCongestion2025]. Customers requesting a taxi must also decide whether to book through a mobile app or a traditional dispatch center.
+
+Mobile apps may provide a more convenient booking process, but it is unclear whether that convenience is associated with a different fare. A direct comparison of average fares would not answer this question because app-booked and dispatched customers may take trips with different distances, durations, or pickup times. This study addresses that gap by comparing fares for trips with similar characteristics and examining whether the fare difference changes with distance.
+
+The analysis uses SFMTA taxi records for trips beginning at SFO [@sfmtaTaxiTrips]. After screening the data, 348 app-booked and dispatched trips were analyzed using multiple linear regression. The models account for distance, duration, and time of day, with an interaction used to examine whether the fare gap changes with distance. App-booked fares were estimated to be 11.45% higher at 10 miles and 7.84% higher at 20 miles. These findings help customers understand the possible fare difference associated with app booking and show that the difference may become smaller for longer trips.
+
+The remainder of the paper describes the data and screening process, explains the regression models and their assumptions, presents the adjusted fare comparisons, and discusses the findings, limitations, and possible directions for future research.
+
+# Data source and Preprocessing
+
+The [San Francisco Taxi Trips dataset](https://data.sf.gov/Transportation/Taxi-Trips/m8hk-2ipk/about_data) from the San Francisco Municipal Transportation Agency (SFMTA) [@sfmtaTaxiTrips] collects trip records from taxi companies operating in San Francisco. This study focuses on trips that began at San Francisco International Airport (SFO), giving the booking groups a common point of departure. After excluding records that SFMTA flagged as duplicates, false trips, or trips with invalid start or end times, the sample contained 887,545 trips. Each record represents one trip.
+
+The analysis uses the `hail_type` field to identify three booking methods. In-person bookings include street hails and taxi-stand pickups. Traditional dispatch bookings correspond to the dispatch category. App bookings include trips that riders arranged through a taxi app or through Uber. The full SFO sample includes all three groups. Since our main question is whether fares differ between trips booked through an app and those booked through a dispatch center, we exclude in-person pickups from the analysis. The resulting sample contains `r format(n_before_speed, big.mark = ",")` app-booked and dispatched trips before screening for unusual average speeds.
+
+## Fare and trip characteristics
+
+Out of the 28 variables in the original dataset, @tbl-trip-variables describes the variables used to compare fares for trips departing from SFO.
+
+```{r}
+#| label: tbl-trip-variables
+#| tbl-cap: "Fare and trip characteristics for SFO taxi trips."
+#| echo: false
+
+variable_definitions <- data.frame(
+  Variable = c(
+    "total_fare_amount",
+    "order_type",
+    "time_of_day",
+    "distance",
+    "duration"
+  ),
+  Role = c(
+    "Outcome",
+    "Main predictor",
+    "Predictor",
+    "Predictor",
+    "Predictor"
+  ),
+  Description = c(
+    "Amount the rider paid, in dollars, including recorded tips, tolls, and fees.",
+    "How the rider booked the trip. The fare comparison uses app bookings and phone-booked dispatch.",
+    "Time when the meter began running, used to identify pickup time (by time of the day: morning, afternoon, evening, night).",
+    "Distance traveled during the trip, in miles.",
+    "Calculated in seconds from the recorded start and end times."
+  )
+)
+
+kable(variable_definitions, booktabs = TRUE) |> column_spec(3, width = "10cm")
+```
+
+The `order_type` was not in the dataset originally. It is the grouped categories from booking sources collected from the dataset. The grouping rules for the two booking methods included in our analysis are:
+
+- Dispatch: phone-booked dispatch (customer calling to dispatch center)
+- App-booked: traditional taxi booking apps Yo, FlyWheel, and Arro. This also includes the booking of those services through Uber app.
+
+## Descriptive statistics by booking methods
+
+```{r}
+#| label: tbl-trip-summary
+#| tbl-cap: "Trip counts and median trip characteristics by booking method for SFO pickups."
+#| echo: false
+
+filtered_df |>
+  group_by(order_type) |>
+  summarise(
+    `Trip count` = n(),
+    `Median fare ($)` = median(total_fare_amount, na.rm = TRUE),
+    `Median distance (mi)` = median(distance, na.rm = TRUE),
+    `Median duration (min)` = median(duration, na.rm = TRUE) / 60,
+    .groups = "drop"
+  ) |>
+  arrange(as.character(order_type)) |>
+  rename(`Booking method` = order_type) |>
+  kable(
+    booktabs = TRUE,
+    digits = c(0, 0, 2, 1, 1),
+    format.args = list(big.mark = ",")
+  )
+```
+
+Of the 887,545 SFO trip records that passed the initial quality checks, 354 were app-booked or dispatched and therefore eligible for this comparison before speed filtering. @tbl-trip-summary shows the descriptive statistics of the variables by each booking type before filtering for unusual average speeds. App-booked trips have a higher median fare (\$55.80) than dispatched trips (\$45.75). However, the median distance and duration are also higher for app-booked trips. The difference in median fares therefore does not necessarily reflect a difference in fares for comparable trips. The imbalance between the two groups is still noticeable, with 237 app-booked and 117 dispatched trips. Under a correctly specified regression model with mean-zero errors conditional on the predictors, unequal group sizes do not by themselves bias the estimated fare difference. However, the smaller dispatch sample may give us less precise estimates of its fare relationship. We therefore focus on fare differences at distances represented in both groups.
+
+## Duration vs Distance 
+
+During exploratory data analysis from @fig-duration-distance, we found that some trips took relatively long to complete given the distance traveled. This could have been due to traffic or mistakes such as the driver forgetting to stop the meter after a trip.
+
+```{r}
+#| label: fig-duration-distance
+#| fig-cap: "Total duration versus trip distance for SFO taxi trips."
+#| echo: false
+#| warning: false
+
+ggplot(data = filtered_df, aes(x=duration/3600, y=distance)) + 
+  geom_point(size = 0.9) +
+  labs(x = "Trip duration (hours)", y = "Total distance (miles)")
+```
+
+
+```{r}
+#| label: fig-hist-speed
+#| fig-cap: "Histogram of average speed."
+#| echo: false
+#| warning: false
+
+speed_df <- filtered_df |>
+  mutate(
+    distance_miles = distance,
+    duration_hours = duration / 3600,
+    avg_mph = distance_miles / duration_hours
+  )
+
+ggplot(speed_df, aes(x = avg_mph)) +
+  geom_histogram(binwidth = 1, boundary = 0, fill = "grey65", color = "white") +
+  geom_vline(xintercept = 10, color = "#B34432", linetype = "dashed") +
+  coord_cartesian(xlim = c(0, 60)) +
+  labs(x = "Average trip speed (mph)", y = "Number of trips") 
+
+filtered_df <- filtered_df |>
+  mutate(avg_mph = (distance) / (duration / 3600)) |>
+  filter(duration > 0, avg_mph >= 10, avg_mph <= 80) |>
+  select(-avg_mph)
+
+n_after_speed <- nrow(filtered_df)
+rm(speed_df)
+```
+
+We then calculated each trip’s average speed to see whether its recorded duration made sense for the distance traveled. @fig-hist-speed shows that trips are concentrated around 30–40 mph, with some trips averaging below 10 mph. We excluded these trips to limit the influence of unusually long recorded durations, though this cutoff may also have removed valid rides delayed by traffic or frequent stops. To remain consistent with our pre-processing criteria, we also excluded trips averaging above 80 mph. Hence, we keep trips with an average speed between 10 and 80 mph. The post-trimmed dataset contains `r format(n_after_speed, big.mark = ",")` observations (`r n_before_speed - n_after_speed` excluded).
+
+## Distance distribution
+
+```{r}
+#| label: fig-distance-booking
+#| fig-cap: "Trip distance by booking method. Each bar shows the percentage of trips in that booking group within a two-mile interval."
+#| echo: false
+
+ggplot(filtered_df |> mutate(order_type = factor(order_type, levels = c("App-booked", "Dispatch"))),
+       aes(x = distance)) +
+  geom_histogram(
+    aes(y = after_stat(100 * density * width)),
+    binwidth = 2, boundary = 0,
+    fill = "#447A99"
+  ) +
+  facet_wrap(~ order_type, nrow = 1) +
+  labs(x = "Trip distance (miles)", y = "Trips within booking method (%)") +
+  theme_minimal()
+```
+
+Most trips were well under 50 miles across both booking methods (@fig-distance-booking), consistent with passengers using taxis from SFO mainly for local travel. App-booked trips are more concentrated around 12–16 miles, while dispatched trips show a noticeable concentration at both shorter distances and around 12–16 miles. Since the groups overlap across much of the distance range, we can compare fares for trips of similar length and use a distance-by-booking-method interaction to examine whether fares rise with distance at different rates. However, the number of observations becomes small at longer distances, so comparisons in that range should be interpreted with caution.
+
+## Fare vs distance by booking method
+
+```{r}
+#| label: fig-fare-distance
+#| fig-cap: "Total fare versus trip distance for SFO taxi trips by booking method."
+#| echo: false
+#| warning: false
+
+ggplot(filtered_df, aes(x = distance, y = total_fare_amount,
+                        color = order_type)) +
+  geom_point(size = 0.9, alpha = 0.6) +
+  scale_color_manual(values = c(
+    "Dispatch" = "#0072B2",
+    "App-booked" = "#D55E00"
+  ), breaks = c("App-booked", "Dispatch")) +
+  scale_x_log10() +
+  scale_y_log10(labels = function(x) paste0("$", x)) +
+  labs(
+    x = "Trip distance (miles, log scale)",
+    y = "Total fare (log scale)",
+    color = "Booking method"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+@fig-fare-distance shows that total fare generally increases with trip distance for both booking methods. App-booked and dispatched trips follow similar upward patterns where their distances overlap, especially around 10–20 miles. There is more variation in fares among shorter rides, even on the log scale. The similar upward trends give us a starting point for the base model, which assumes a common distance slope. We then add an interaction to examine whether the fare gap between the two booking methods changes with distance.
 
 # Methods
 
+## Tools in use
+
+The analysis was completed in R using tidyverse [@tidyverse2019], ggplot2 [@ggplot2], knitr [@knitr], and kableExtra for visualization [@kableExtra].
+
+## Base regression model
+
+Based on the EDA and pre-processing steps, our base model based on linear regression [@kutner2005] is defined as:
+
+$$
+\log(F_i)
+= \beta_0
++ \beta_1 X_{1i}
++ \beta_2 X_{2i}
++ \beta_3 X_{3i}
++ \beta_4 X_{4i}
++ \beta_5 X_{5i}
++ \beta_6 X_{6i}
++ \varepsilon_i,
+$$
+
+where $i$ indexes individual trips and
+
+- $F_i$ is the total fare in dollars for trip $i$. We model $\log(F_i)$ because the same dollar difference represents a larger percentage of a low fare than of a high fare. This lets us express booking-method differences as percentages.
+- $X_{1i}$ equals 1 for an app-booked trip and 0 for a dispatched trip. We use dispatched trips as the reference group.
+- $X_{2i}$ is the natural logarithm of trip distance in miles. We use log distance because an additional mile represents a larger proportional change for a short trip than for a long one. With both fare and distance on the log scale, $\beta_2$ gives the approximate percentage change in geometric mean fare associated with a 1% increase in distance, holding the other predictors fixed.
+- $X_{3i}$ is trip duration in seconds.
+- $X_{4i}$, $X_{5i}$, and $X_{6i}$ indicate afternoon, evening, and night pickups, respectively. For morning pickups, all three equal 0.
+- $\beta_0$ is the intercept, and $\varepsilon_i$ is the random error in log fare for trip $i$.
+
+The main coefficient of interest is $\beta_1$. Holding distance, duration, and time of day fixed, $100(e^{\beta_1}-1)\%$ gives the adjusted percentage difference in geometric mean fare for app-booked trips relative to dispatched trips.
+
+## Model assumptions
+
+Both the base and interaction models rely on four assumptions about the trip-level errors, $\varepsilon_i$ [@kutner2005]:
+
+- Mean zero: At each combination of order type, distance, duration, and time of day, the expected error is zero. This means the model correctly describes the average log fare for trips with those characteristics.
+- Constant variance: The variance of the errors on the log-fare scale stays constant across trip characteristics.
+- Independence: The error for one trip is independent of the error for another. Repeated trips by the same driver or vehicle could introduce dependence.
+- Normality: For trips with the same predictor values, the errors follow a normal distribution. This assumption supports the usual finite-sample $t$-tests, $F$-tests, and confidence intervals.
+
+We examine the residuals-versus-fitted plots for systematic curvature and changes in spread, and the normal Q–Q plots for departures from normality. Assessing independence requires information about how trips are grouped by driver or vehicle.
+
+
+```{r}
+#| include: false
+#| echo: false
+
+# Use the same complete observations for both models.
+# Convert distance to miles for the coefficient interpretations above.
+
+model <- lm(data = filtered_df, log(total_fare_amount) ~ order_type + log(distance) + duration + time_of_day)
+summary(model)
+```
+
+```{r}
+#| label: fig-model-diagnostics
+#| layout-ncol: 2
+#| fig-cap: "Diagnostic plots for the fare model."
+#| fig-subcap: ["Residuals vs. Fitted", "Normal Q–Q", "Scale–Location", "Residuals vs. Leverage"]
+#| echo: false
+plot(model)
+```
+
+@fig-model-diagnostics shows that most residuals cluster near zero, with some variation in spread across fitted log fares. The normal Q–Q plot follows the reference line through the center but goes off in both tails, particularly for trip 90, which has a large positive residual. Trips 80 and 90 stand out for their residuals and have moderate leverage. Their predictor values therefore gave them less potential to pull the fitted regression, although their large residuals could still make them influential. We retained both trips in the analysis.
+
+## Distance and order type interaction model
+
+The base model assumes that the percentage fare difference between booking methods stays constant across trip distances. To examine whether the gap changes between shorter and longer rides, we add an interaction between `order_type` and log distance:
+
+$$
+\log(F_i)
+= \beta_0 + \sum_{j=1}^{6}\beta_j X_{ji}
++ \beta_7 X_{1i}X_{2i}
++ \varepsilon_i,
+$$
+
+where
+
+- $\beta_2$ is the log-distance slope for dispatched trips.
+- $\beta_2 + \beta_7$ is the log-distance slope for app-booked trips.
+- $\beta_7$ is the difference in the log-distance slope between app-booked and dispatched trips.
+
+With the interaction, the adjusted percentage difference in geometric mean fare for app-booked trips relative to dispatched trips at a distance of $d$ miles is
+
+$$
+100\left(e^{\beta_1 + \beta_7\log(d)}-1\right)\%.
+$$
+
+We fit both models to the same trips and test the hypothesis $H_0: \beta_7 = 0$. Under this hypothesis, both booking methods share a common distance slope, although their adjusted fares can still differ. We focus on distances represented in both groups when interpreting the estimated fare difference.
+
+```{r}
+#| include: false
+#| echo: false
+alt_model <- lm(data = filtered_df, log(total_fare_amount) ~ order_type * log(distance) + duration + time_of_day)
+```
+
+```{r}
+#| label: fig-alt-model-diagnostics
+#| layout-ncol: 2
+#| fig-cap: "Diagnostic plots for the fare with distance vs order type interaction model."
+#| fig-subcap: ["Residuals vs. Fitted", "Normal Q–Q", "Scale–Location", "Residuals vs. Leverage"]
+#| echo: false
+#| 
+plot(alt_model)
+```
+
+From @fig-alt-model-diagnostics we can see that the residuals and the normal Q–Q plot remain similar after allowing the distance slope to vary by booking method. The residuals still cluster around zero for most fitted values, and the large positive residual remains visible in the upper tail of the Q–Q plot. The interaction therefore produces little visible change in the overall diagnostics.
+
+Overall, the diagnostic plots showed similar patterns for both models.
+
+- Mean zero and model form: The residual smoothers stayed close to zero across most fitted values, with some curvature at the low end. Both models seem to describe the average log fare reasonably well over most of the observed range.
+
+- Constant variance: The Scale–Location plots showed a roughly flat smoother and no clear funnel shape for either model. Constant variance therefore appears reasonable over most of the fitted range.
+
+- Normality: The Q–Q plots followed the reference line through the middle and a little deviation from it in both tails. Trips 80 and 90 had especially large standardized residuals.
+
+- Independence: The plots cannot tell us whether trip errors are independent. We treat trip-level errors as independent for inference. Trips from the same driver or vehicle may share factors that affect fares, so some dependence may remain.
+
+The estimated fare differences are meaningful as adjusted comparisons between booking methods. We interpret the usual confidence intervals and hypothesis tests confidently but still a little cautious about independence.
+
+To answer our question of whether riders pay different fares for comparable SFO trips depending on how they book, we compared both models using analysis of variance (ANOVA). The partial $F$-test assesses whether adding the interaction term improves the fit enough to support different distance slopes between app-booked and dispatched trips [@kutner2005].
+
 # Results
+
+Our main question is whether riders pay different fares for comparable SFO trips depending on how they book. We first compare the base model with a model that adds an interaction between booking method and log distance (@tbl-model-comparison). This comparison tests whether the estimated fare gaps between booking methods vary with trip distance.
+
+```{r}
+#| label: tbl-model-comparison
+#| tbl-cap: "Comparison of the main-effects and booking-method interaction models."
+#| echo: false
+
+comparison <- anova(model, alt_model)
+
+print(comparison)
+```
+
+Both models were fitted using `r nobs(model)` trips. From @tbl-model-comparison, adding the interaction reduces the residual sum of squares from `r round(comparison$RSS[1], 4)` to `r round(comparison$RSS[2], 4)`. The partial $F$-test gives $F(1, `r df.residual(alt_model)`)=`r round(comparison$F[2], 4)`$ with a $p$-value of `r format.pval(comparison[["Pr(>F)"]][2], digits = 4)`. At the 5% significance level, we reject $H_0: \beta_7 = 0$. However, the interaction model gave a p-value of 0.0481, just below the 0.05 cutoff. This gives limited evidence that the adjusted percentage fare difference between app-booked and dispatched trips varies with distance.
+
+```{r}
+#| echo: false
+
+dispatch <- data.frame(
+  distance = c(10, 20),
+  duration = median(filtered_df$duration),
+  time_of_day = "Morning",
+  order_type = "Dispatch"
+)
+
+app <- transform(dispatch, order_type = "App-booked")
+
+log_dispatch <- predict(alt_model, newdata = dispatch)
+log_app <- predict(alt_model, newdata = app)
+
+data.frame(
+  distance_miles = dispatch$distance,
+  app_vs_dispatch_pct = round(100 * expm1(log_app - log_dispatch), 2)
+)
+```
+
+Based on the current analysis, app-booked taxi trips from SFO were generally more expensive than dispatched trips after accounting for distance, duration, and time of day. The estimated app-booking premium was `r sprintf("%.2f%%", 100 * expm1(log_app[1] - log_dispatch[1]))` at 10 miles and `r sprintf("%.2f%%", 100 * expm1(log_app[2] - log_dispatch[2]))` at 20 miles. The interaction test provided limited evidence that this premium decreases as distance increases ($p=0.0481$). Therefore, app booking did not provide lower fares within the distances examined, although the fare difference became smaller for longer trips.
+
+Because the data are observational, these results describe an association between booking method and fare. They do not prove that booking through an app causes a higher fare. The conclusion applies to the 345 SFO trips that passed the study’s screening criteria.
+
+# Discussion
+
+This study examined whether customers paid different fares for app-booked and traditionally dispatched taxi trips from SFO. Multiple linear regression allowed us to compare trips with the same distance, duration, and time of day. We also considered an interaction model to determine whether the fare difference changed with trip distance.
+
+The interaction model estimated that app-booked fares were 11.45% higher than dispatched fares at 10 miles and 7.84% higher at 20 miles. The partial $F$-test provided limited evidence that the fare gap changes with distance ($p=0.0481$). These results suggest that app-booked trips generally cost more within the distances examined, although the difference becomes smaller for longer trips. The analysis does not show that app booking becomes cheaper than dispatch at longer distances.
+
+Several limitations affect how these findings should be interpreted such as only 345 app-booked and dispatched trips remained after the screening process, even though the original SFO dataset contained more than 887,000 records. Moreover, the smaller sample limits the precision of the comparisons, especially at longer distances. Customers also choose their booking method, so the results describe an association and cannot show that app booking causes higher fares. Total fare includes tips, tolls, and other fees, which may differ across trips for reasons that the model does not capture. 
+
+Future research could expand the sample beyond SFO and include more app-booked and dispatched trips, particularly at longer distances. A more complete comparison could account for destination, route, tolls, and fare type, while driver or vehicle identifiers could help address similarities among repeated trips. Fare also represents only one part of the booking decision. Customers may accept a higher price for shorter waiting times or easier pickup, so future work should consider convenience together with cost.
+
+# AI Use Statement
+
+ChatGPT EDU (OpenAI) [@openai_chatgpt] was used for language polishing, correcting grammar, and Quarto syntax. I drafted the overall workflow, composed codes. I also reviewed and verified all analyses in the draft , interpretations, and conclusions to make sure it reflects my ideas. Then I feed each paragraphs to GPT to make sure my grammar are correct and ask for help with how to show the results on Quarto professionally (usage of kable and knitr). Finally, I used it for peer-review to make sure all the requirements are met.
 
 # References
